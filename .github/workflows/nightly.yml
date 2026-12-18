@@ -1,0 +1,56 @@
+name: nightly
+
+# The full suite nightly at 02:00 UTC, after every merge to main, and on demand.
+# The Allure report is published to GitHub Pages (via pages.yml) once the repo is public.
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    uses: ./.github/workflows/android.yml
+    with:
+      suite: full
+
+  package:
+    needs: regression
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v7
+        with:
+          name: allure-full
+          path: downloaded
+      - name: Pages index
+        run: |
+          mkdir -p reports
+          cp -r downloaded/allure reports/allure
+          npm run reports:index
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: reports
+
+  publish:
+    needs: package
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
+    uses: ./.github/workflows/pages.yml
+    permissions:
+      pages: write
+      id-token: write
