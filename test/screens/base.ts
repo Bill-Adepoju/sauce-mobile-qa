@@ -29,8 +29,15 @@ export async function dismissSystemDialogs(): Promise<void> {
 export async function freshApp(): Promise<void> {
   await driver.execute('mobile: clearApp', { appId: APP_ID });
   await driver.execute('mobile: activateApp', { appId: APP_ID });
-  await dismissSystemDialogs();
-  await byDesc('Displays all products of catalog').waitForDisplayed({ timeout: 30_000 });
+  // On a slow CI emulator, a system app (e.g. the launcher) can show an "isn't responding"
+  // dialog at any moment during start-up, so keep dismissing it while waiting.
+  await driver.waitUntil(
+    async () => {
+      await dismissSystemDialogs();
+      return byDesc('Displays all products of catalog').isDisplayed();
+    },
+    { timeout: 60_000, interval: 1_000, timeoutMsg: 'The catalog did not appear after relaunch' },
+  );
 }
 
 /** "$ 29.99" → 2999 (cents), so prices compare without floating-point surprises. */
