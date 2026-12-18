@@ -1,73 +1,96 @@
-# qa-template
+# sauce-mobile-qa
 
-[![ci](https://github.com/Bill-Adepoju/qa-template/actions/workflows/ci.yml/badge.svg)](https://github.com/Bill-Adepoju/qa-template/actions/workflows/ci.yml)
+[![ci](https://github.com/Bill-Adepoju/sauce-mobile-qa/actions/workflows/ci.yml/badge.svg)](https://github.com/Bill-Adepoju/sauce-mobile-qa/actions/workflows/ci.yml)
+[![nightly](https://github.com/Bill-Adepoju/sauce-mobile-qa/actions/workflows/nightly.yml/badge.svg)](https://github.com/Bill-Adepoju/sauce-mobile-qa/actions/workflows/nightly.yml)
 
-The GitHub template every test repo in this portfolio starts from, so all of them share one set of
-conventions: TypeScript, linting, conventional commits, CI and report publishing.
+Android tests for [Sauce Labs' My Demo App](https://github.com/saucelabs/my-demo-app-android)
+with WebdriverIO and Appium (UiAutomator2), on an emulator in CI, with an Allure report that
+attaches a screenshot, a screen recording and the page source to every failure.
 
 ## What it tests
 
-The template's own toolchain, so a repo created from it starts green:
+| Area      | Tests                                                                                                            |
+| --------- | ---------------------------------------------------------------------------------------------------------------- |
+| Login     | standard user, locked-out user, empty username, empty password                                                   |
+| Catalog   | sort by name and price (both directions), product detail, scroll to the end                                      |
+| Cart      | add with badge, quantity × price total, change quantity in cart, remove                                          |
+| Checkout  | full order to confirmation, address validation, payment validation, delivery charge, cart cleared after ordering |
+| Lifecycle | cart survives backgrounding; cart after a restart (known issue); Android back button from product and cart       |
 
-- formatting (Prettier), linting (ESLint, type-aware) and type checking (TypeScript, strict)
-- commit messages follow [Conventional Commits](https://www.conventionalcommits.org/)
-- `uniqueId()`, the shared test-data helper, has unit tests
+**No deep-link or rotation tests, and why.** No Android release of the app (1.0.16 to 2.3.0)
+declares a deep-link intent filter, which I checked in every APK manifest, and the app locks
+itself to portrait. Neither can be tested, so the lifecycle and back-button tests cover the
+device-level risks instead.
+
+## Findings
+
+What the suite found in the app (2.3.0). Each one is pinned by a test, so a change in
+behaviour shows up as a failure:
+
+| Finding                                                                            | Impact                                                                    | Test               |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------ |
+| An invalid card number gets only a red icon, no error text                         | Accessibility: a screen-reader user isn't told what is wrong (WCAG 3.3.1) | `checkout.spec.ts` |
+| The cart is lost when the app is stopped and relaunched                            | A shopper who switches away and Android kills the app loses their basket  | `device.spec.ts`   |
+| The missing-country message reads just "Please provide your", cut off mid-sentence | The user is not told which field to fix                                   | `checkout.spec.ts` |
+| "Please provide your zip" is the only complete error without a full stop           | Copy inconsistency; cosmetic                                              | `checkout.spec.ts` |
 
 ## Run it
 
+Needs Node 24, Java 17, the Android SDK and a running emulator or device (`adb devices`).
+
 ```sh
 npm ci
-npm run lint && npm run typecheck && npm test
+npm test              # downloads the pinned APK and the Appium driver first
+npm run report        # Allure report → reports/allure
 ```
 
-To start a new repo: **Use this template** on GitHub, then copy
-[`docs/README_TEMPLATE.md`](docs/README_TEMPLATE.md) over this README.
+`npm run test:smoke` runs only the `@smoke` tests.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  dev[git commit] -->|husky| hooks[lint-staged + commitlint]
-  hooks --> pr[Pull request]
-  pr --> ci[ci.yml: commitlint, format, lint, typecheck, test]
-  main[push to main] --> pages[pages.yml]
-  pages --> idx[reports index] --> gh[GitHub Pages]
+  specs[test/specs<br/>login · catalog · cart · checkout · device] --> screens[test/screens<br/>screen objects]
+  screens --> wdio[WebdriverIO]
+  wdio --> appium[Appium 4<br/>project-local, UiAutomator2]
+  appium --> emu[Android emulator]
+  emu --> app[My Demo App 2.3.0<br/>pinned, sha256-checked]
+  wdio --> allure[Allure<br/>screenshot · video · page source on failure]
 ```
 
 ## CI
 
-| Workflow | Runs                                                  | When              |
-| -------- | ----------------------------------------------------- | ----------------- |
-| `ci`     | commitlint (PRs), format check, lint, typecheck, test | every PR and push |
-| `pages`  | builds `reports/index.html`, publishes `reports/`     | push to `main`    |
+| Workflow  | Runs                                                       | When                                |
+| --------- | ---------------------------------------------------------- | ----------------------------------- |
+| `ci`      | commitlint, format, lint, typecheck; `@smoke` on emulator  | every PR and push                   |
+| `nightly` | the full suite on emulator; Allure report to Pages         | 02:00 UTC, merges to `main`, manual |
+| `android` | reusable: KVM-accelerated API 34 emulator, cached snapshot | called by the two above             |
 
-Repos made from this template add a `nightly` workflow for `@regression` at 02:00 UTC. `@smoke`
-tests run on every PR.
-
-**Retries** are for infrastructure flake only (`retries: { runMode: 1, openMode: 0 }`). A test that
-needs a retry to pass is a bug to fix, not a pass.
+**Retries** are for infrastructure flake only: in CI a whole spec file may be retried once
+(`specFileRetries: 1`) if the emulator misbehaves. Individual tests are never retried.
 
 ## Reports
 
-Live at **https://bill-adepoju.github.io/qa-template/**. In this repo the page only lists report
-folders; in the test repos it links real HTML reports.
+Live at **https://bill-adepoju.github.io/sauce-mobile-qa/** (Allure, updated nightly, once the
+repo is public). Every CI run also uploads the report as an artifact.
 
 ## Design decisions
 
-- **Node 24 LTS, not Node 20.** Node 20 reached end of life in April 2026, and current ESLint,
-  commitlint and lint-staged need Node 22.12 or newer. Node 24 is supported until April 2028.
-- **TypeScript runs directly, with no build step.** Node 24 strips types natively, so scripts and
-  tests run as `.ts` files. `erasableSyntaxOnly` keeps out the few TS features (enums, namespaces)
-  that would need compiling.
-- **Type-aware linting (`strictTypeChecked`).** It catches unhandled promises and unsafe `any`,
-  the bugs that make tests flaky or falsely green, and plain linting can't see types.
-- **Prettier formats, ESLint finds problems.** `eslint-config-prettier` turns off ESLint's style
-  rules so the two tools never argue.
-- **Commit rules are checked twice.** Husky checks commits locally, but `--no-verify` skips hooks,
-  so CI runs commitlint over every commit in a PR as well.
-- **Reports go to Pages, not to git.** `reports/` is git-ignored and published as a Pages artifact,
-  so history stays small and the report always matches the commit that produced it.
-- **`uniqueId()` lives in the template.** Every test creates its own data, and every repo needs the
-  same collision-safe naming (`qa_<timestamp>_<rand>`).
-- **LF line endings everywhere** (`.gitattributes`). Work happens on Windows and CI runs on Linux;
-  without this, Prettier would flag every file in CI.
+- **Every test starts from a clean app.** `freshApp()` wipes app data (`mobile: clearApp`) and
+  relaunches before each test: no login, empty cart. Tests can run in any order, alone or together.
+- **Accessibility ids first.** Screens find elements by `content-desc` where the app provides
+  one. That's what TalkBack reads, so a test that can't find it has also found an
+  accessibility bug. Resource ids come second; visible text is only used for what a test checks.
+- **Screen objects hold the how; specs say the what.** `cart.remove()`, `checkout.toPayment()`:
+  locators live in one place, and a UI change means editing one file.
+- **Project-local Appium.** Appium and its UiAutomator2 driver live in this repo
+  (`APPIUM_HOME=.appium`), so the suite never depends on, or changes, a global install.
+- **Pinned app build.** `npm run app:download` fetches My Demo App 2.3.0 and checks its SHA-256.
+  A new upstream release can't silently change what the tests run against.
+- **Evidence on failure only.** Every test is screen-recorded, but the video, a screenshot
+  and the page source are attached to Allure only when it fails, so reports stay small and
+  failures are diagnosable without re-running.
+- **Animations off, cold-start dialogs handled.** Disabled system animations remove timing
+  noise; `dismissSystemDialogs()` waits out the "isn't responding" dialogs a cold emulator shows.
+- **Money as cents.** Totals are compared in integer cents (`$ 29.99` → `2999`), including the
+  $5.99 delivery charge at review.

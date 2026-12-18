@@ -12,3 +12,7 @@ reports/
 .DS_Store
 Thumbs.db
 *.log
+
+# Project-local Appium drivers (APPIUM_HOME) and the downloaded app
+.appium/
+apps/

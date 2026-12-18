@@ -1,0 +1,91 @@
+name: android
+
+# Reusable: boots an Android emulator on a Linux runner (KVM-accelerated), runs the suite
+# with Appium, and uploads the Allure report. Called by ci.yml (smoke) and nightly.yml (all).
+
+on:
+  workflow_call:
+    inputs:
+      suite:
+        description: smoke | full
+        type: string
+        default: full
+
+permissions:
+  contents: read
+
+env:
+  API_LEVEL: 34
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm ci
+      - name: App (pinned, checksum-verified) and Appium driver
+        run: |
+          npm run app:download
+          npm run appium:setup
+
+      - name: Enable KVM so the emulator is hardware-accelerated
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Cache the emulator image and snapshot
+        id: avd-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-${{ env.API_LEVEL }}-google_apis-x86_64-v1
+
+      - name: Create the emulator snapshot (first run only)
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: ReactiveCircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "snapshot created"
+
+      - name: Run the ${{ inputs.suite }} suite
+        uses: ReactiveCircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: ${{ inputs.suite == 'smoke' && 'npm run test:smoke' || 'npm test' }}
+
+      - name: Allure report
+        if: ${{ !cancelled() }}
+        run: npm run report
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: allure-${{ inputs.suite }}
+          path: |
+            reports/allure
+            reports/raw/*.log
+          retention-days: 14
