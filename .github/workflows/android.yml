@@ -16,6 +16,9 @@ permissions:
 
 env:
   API_LEVEL: 34
+  # The plain AOSP image: the app needs no Google Play services, and their background work
+  # on a GPU-less runner starves the UI thread (system ANRs, no accessibility tree).
+  TARGET: default
 
 jobs:
   emulator:
@@ -50,16 +53,18 @@ jobs:
           path: |
             ~/.android/avd/*
             ~/.android/adb*
-          key: avd-${{ env.API_LEVEL }}-google_apis-x86_64-v1
+          key: avd-${{ env.API_LEVEL }}-${{ env.TARGET }}-x86_64-4g-v2
 
       - name: Create the emulator snapshot (first run only)
         if: steps.avd-cache.outputs.cache-hit != 'true'
         uses: ReactiveCircus/android-emulator-runner@v2.38.0
         with:
           api-level: ${{ env.API_LEVEL }}
-          target: google_apis
+          target: ${{ env.TARGET }}
           arch: x86_64
           profile: pixel_6
+          ram-size: 4096M
+          cores: 4
           force-avd-creation: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: false
@@ -69,9 +74,11 @@ jobs:
         uses: ReactiveCircus/android-emulator-runner@v2.38.0
         with:
           api-level: ${{ env.API_LEVEL }}
-          target: google_apis
+          target: ${{ env.TARGET }}
           arch: x86_64
           profile: pixel_6
+          ram-size: 4096M
+          cores: 4
           force-avd-creation: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
